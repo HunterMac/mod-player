@@ -92,7 +92,7 @@ ChiptuneJsPlayer.prototype.metadata = function() {
   var keyNameBuffer = 0;
   for (var i = 0; i < keys.length; i++) {
     keyNameBuffer = libopenmpt._malloc(keys[i].length + 1);
-    writeAsciiToMemory(keys[i], keyNameBuffer);
+    stringToUTF8(keys[i], keyNameBuffer, keys[i].length + 1);
     data[keys[i]] = UTF8ToString(libopenmpt._openmpt_module_get_metadata(this.currentPlayingNode.modulePtr, keyNameBuffer));
     libopenmpt._free(keyNameBuffer);
   }
@@ -194,7 +194,7 @@ ChiptuneJsPlayer.prototype.createLibopenmptNode = function(buffer, config) {
   processNode.player = this;
   var byteArray = new Int8Array(buffer);
   var ptrToFile = libopenmpt._malloc(byteArray.byteLength);
-  libopenmpt.HEAPU8.set(byteArray, ptrToFile);
+  HEAPU8.set(byteArray, ptrToFile);
   processNode.modulePtr = libopenmpt._openmpt_module_create_from_memory(ptrToFile, byteArray.byteLength, 0, 0, 0);
   processNode.paused = false;
   processNode.leftBufferPtr  = libopenmpt._malloc(4 * maxFramesPerChunk);
@@ -257,8 +257,8 @@ ChiptuneJsPlayer.prototype.createLibopenmptNode = function(buffer, config) {
         // modulePtr will be 0 on openmpt: error: openmpt_module_read_float_stereo: ERROR: module * not valid or other openmpt error
         error = !this.modulePtr;
       }
-      var rawAudioLeft = libopenmpt.HEAPF32.subarray(this.leftBufferPtr / 4, this.leftBufferPtr / 4 + actualFramesPerChunk);
-      var rawAudioRight = libopenmpt.HEAPF32.subarray(this.rightBufferPtr / 4, this.rightBufferPtr / 4 + actualFramesPerChunk);
+      var rawAudioLeft = new Float32Array(HEAPU8.buffer, this.leftBufferPtr, actualFramesPerChunk);
+      var rawAudioRight = new Float32Array(HEAPU8.buffer, this.rightBufferPtr, actualFramesPerChunk);
       for (var i = 0; i < actualFramesPerChunk; ++i) {
         outputL[framesRendered + i] = rawAudioLeft[i];
         outputR[framesRendered + i] = rawAudioRight[i];
