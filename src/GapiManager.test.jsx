@@ -24,7 +24,13 @@ function grantToken(token) {
 
 // The app never removes its window listeners, so a page opened earlier would
 // keep reacting to events and call the mocks of the current test.
-const appEvents = ['listLoadDir', 'googleFileListLoad', 'googleAuthChange'];
+const appEvents = [
+  'listLoadDir',
+  'googleFileListLoad',
+  'googleAuthChange',
+  'sharedFolderChange',
+  'sharedFolderError',
+];
 const appListeners = [];
 
 const trackAppListeners = () => {
@@ -58,6 +64,7 @@ const refreshPage = () => {
 
 beforeEach(async () => {
   window.sessionStorage.clear();
+  window.history.replaceState(null, '', '/');
   trackAppListeners();
   now = 1_000_000;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
@@ -374,4 +381,109 @@ test('stops loading pages after another folder was opened', async () => {
   await act(async () => respond({ result: { files: files.dir1, nextPageToken: 'second' } }));
   expect(list).toHaveBeenCalledTimes(3);
   expect(screen.queryByText('inner.xm')).toBeNull();
+});
+
+const SHARED_ID = '1aBcDeFgHiJkLmNoP-_';
+const SHARED_LINK = `https://drive.google.com/drive/folders/${SHARED_ID}?usp=sharing`;
+
+const openLink = async (link) => {
+  fireEvent.change(screen.getByLabelText(/shared google drive folder link/i), {
+    target: { value: link },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  await act(async () => {});
+};
+
+describe('shared folder', () => {
+  beforeEach(() => {
+    files[SHARED_ID] = [
+      { id: 'dir1', name: 'Shared mods', mimeType: FOLDER },
+      { id: 'song4', name: 'shared.xm', mimeType: 'audio/x-mod' },
+    ];
+  });
+
+  afterEach(() => {
+    delete files[SHARED_ID];
+  });
+
+  test('opens and plays without a login', async () => {
+    await openLink(SHARED_LINK);
+    fireEvent.click(await screen.findByText('shared.xm'));
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+
+    expect(load.mock.calls[0][0]).toMatch(/\/download\/drive\/v3\/files\/song4\?alt=media&key=.+/);
+    expect(load.mock.calls[0][2]).toEqual([]);
+    expect(window.gapi.client.setToken).toHaveBeenLastCalledWith(null);
+    expect(requestAccessToken).not.toHaveBeenCalled();
+    expect(window.location.search).toBe(`?folder=${SHARED_ID}`);
+  });
+
+  test('opens subfolders and returns to the shared folder', async () => {
+    await openLink(SHARED_LINK);
+    fireEvent.click(await screen.findByRole('button', { name: 'Shared mods' }));
+    expect(await screen.findByText('inner.xm')).toBeInTheDocument();
+    fireEvent.click(document.querySelector('nav [data-index="0"]'));
+    expect(await screen.findByText('shared.xm')).toBeInTheDocument();
+    expect(requestAccessToken).not.toHaveBeenCalled();
+  });
+
+  test('opens from the page address', async () => {
+    window.history.replaceState(null, '', `/?folder=${SHARED_ID}`);
+    await refreshPage();
+    expect(await screen.findByText('shared.xm')).toBeInTheDocument();
+    expect(requestAccessToken).not.toHaveBeenCalled();
+  });
+
+  test.each(['', 'hello', 'https://drive.google.com/file/d/1aBcDeFgHiJkLmNoP/view', "x' or 'y' in parents"])(
+    'rejects %j',
+    async (text) => {
+      await openLink(text);
+      expect(screen.getByText('This is not a Google Drive folder link')).toBeInTheDocument();
+      expect(list).not.toHaveBeenCalled();
+      expect(window.location.search).toBe('');
+    }
+  );
+
+  test('reports a folder that is not shared', async () => {
+    list.mockRejectedValueOnce({ status: 404 });
+    await openLink(SHARED_LINK);
+    expect(await screen.findByText(/could not open the folder/i)).toBeInTheDocument();
+    await openLink(SHARED_LINK);
+    expect(await screen.findByText('shared.xm')).toBeInTheDocument();
+    expect(screen.queryByText(/could not open the folder/i)).toBeNull();
+  });
+
+  test('login switches to the own Drive', async () => {
+    await openLink(SHARED_LINK);
+    await screen.findByText('shared.xm');
+    clickLogin();
+    await grantToken('t1');
+    expect(await screen.findByText('song.xm')).toBeInTheDocument();
+    expect(screen.queryByText('shared.xm')).toBeNull();
+    expect(window.location.search).toBe('');
+    expect(window.gapi.client.setToken).toHaveBeenLastCalledWith({ access_token: 't1' });
+  });
+
+  test('a logged-in user can open it, sign out and keep it open', async () => {
+    clickLogin();
+    await grantToken('t1');
+    await screen.findByText('song.xm');
+    await openLink(SHARED_LINK);
+    expect(await screen.findByText('shared.xm')).toBeInTheDocument();
+    expect(window.gapi.client.setToken).toHaveBeenLastCalledWith(null);
+
+    await signOut();
+    expect(screen.getByText('shared.xm')).toBeInTheDocument();
+  });
+
+  test('a logged-in user can return to the own Drive', async () => {
+    clickLogin();
+    await grantToken('t1');
+    await openLink(SHARED_LINK);
+    await screen.findByText('shared.xm');
+    fireEvent.click(screen.getByRole('button', { name: 'My Google Drive' }));
+    expect(await screen.findByText('song.xm')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'My Google Drive' })).toBeNull();
+    expect(requestAccessToken).toHaveBeenCalledTimes(1);
+  });
 });

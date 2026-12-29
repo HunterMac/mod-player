@@ -4,6 +4,22 @@ const TOKEN_EXPIRY_MARGIN_MS = 60 * 1000;
 // Session storage survives a page refresh but not closing the tab.
 const TOKEN_STORAGE_KEY = "googleToken";
 
+// Address parameter that holds the ID of an open shared folder.
+const SHARED_FOLDER_PARAM = "folder";
+
+// The ID goes into a Drive search query, so accept nothing but ID characters.
+const FOLDER_ID = /^[\w-]{10,}$/;
+
+// Accepts a Google Drive folder link, a link to this player or a folder ID.
+export function parseFolderId(text) {
+  const input = text.trim();
+  const id =
+    input.match(/\/folders\/([^/?#]+)/)?.[1] ??
+    input.match(/[?&](?:id|folder)=([^&#]+)/)?.[1] ??
+    input;
+  return FOLDER_ID.test(id) ? id : null;
+}
+
 function loadScript(src) {
   return new Promise((resolve, reject) => {
     const script = document.createElement("script");
@@ -27,7 +43,11 @@ class GapiManager {
     this.tokenExpiresAt = 0;
     this.restoreToken();
     this.pendingToken = null;
-    this.currentDirId = "root";
+    // Set while a folder shared by link is open. It is read without a login.
+    this.sharedFolderId = parseFolderId(
+      new URLSearchParams(window.location.search).get(SHARED_FOLDER_PARAM) ?? ""
+    );
+    this.currentDirId = this.sharedFolderId ?? "root";
     window.addEventListener("listLoadDir", this.onListLoadDir.bind(this));
     this.clientReady = this.loadGapi();
     this.clientReady.catch((error) =>
@@ -49,17 +69,59 @@ class GapiManager {
     this.openDir(event.detail.id);
   }
 
-  openDir(id) {
+  // "root" is the top folder: the shared folder, or the user's own Drive.
+  openDir(dirId) {
+    const isShared = this.sharedFolderId !== null;
+    const id = isShared && dirId === "root" ? this.sharedFolderId : dirId;
     this.currentDirId = id;
-    return this.ensureToken()
+    return (isShared ? Promise.resolve() : this.ensureToken())
       .then(() => this.clientReady)
-      .then(() => this.listFiles(id))
+      .then(() => this.listFiles(id, isShared))
       .catch((error) => {
         console.error("Could not list Google Drive files", error);
-        if (error?.status === 401) {
+        if (isShared) {
+          if (id === this.currentDirId) {
+            window.dispatchEvent(new CustomEvent("sharedFolderError"));
+          }
+        } else if (error?.status === 401) {
           this.signOut(); // Google no longer accepts the token
         }
       });
+  }
+
+  // Returns false when the text is not a folder link.
+  openSharedFolder(text) {
+    const id = parseFolderId(text);
+    if (id === null) {
+      return false;
+    }
+    this.setSharedFolder(id);
+    this.openDir(id);
+    return true;
+  }
+
+  // Leaves the shared folder only after the login succeeded.
+  openMyDrive() {
+    return this.ensureToken()
+      .then(() => {
+        this.setSharedFolder(null);
+        return this.openDir("root");
+      })
+      .catch((error) => console.error("Google sign-in failed", error));
+  }
+
+  // Keeps the folder in the address, so the page can be refreshed or shared.
+  setSharedFolder(id) {
+    this.sharedFolderId = id;
+    this.currentDirId = id ?? "root";
+    const url = new URL(window.location.href);
+    if (id === null) {
+      url.searchParams.delete(SHARED_FOLDER_PARAM);
+    } else {
+      url.searchParams.set(SHARED_FOLDER_PARAM, id);
+    }
+    window.history.replaceState(window.history.state, "", url);
+    window.dispatchEvent(new CustomEvent("sharedFolderChange", { detail: { id } }));
   }
 
   loadGapi() {
@@ -188,7 +250,11 @@ class GapiManager {
 
   signIn() {
     return this.requestToken()
-      .then(() => this.openDir(this.currentDirId))
+      .then(() =>
+        this.sharedFolderId === null
+          ? this.openDir(this.currentDirId)
+          : this.openMyDrive()
+      )
       .catch((error) => console.error("Google sign-in failed", error));
   }
 
@@ -197,12 +263,17 @@ class GapiManager {
     this.accessToken = null;
     this.tokenExpiresAt = 0;
     this.storeToken();
-    this.currentDirId = "root";
+    if (this.sharedFolderId === null) {
+      this.currentDirId = "root";
+    }
     window.gapi?.client?.setToken(null);
     this.notifyAuthChange();
   }
 
   getAuthHeaders() {
+    if (this.sharedFolderId !== null) {
+      return Promise.resolve([]); // the file address contains the API key
+    }
     return this.ensureToken().then(() => [
       {
         key: "Authorization",
@@ -212,10 +283,15 @@ class GapiManager {
   }
 
   getFileUrl(id) {
-    return `https://www.googleapis.com/drive/v3/files/${id}?alt=media`;
+    if (this.sharedFolderId === null) {
+      return `https://www.googleapis.com/drive/v3/files/${id}?alt=media`;
+    }
+    // Without a login, use Google's media download path. On the normal path
+    // Google can block a network as "automated queries" (403 without CORS).
+    return `https://www.googleapis.com/download/drive/v3/files/${id}?alt=media&key=${this.apiConfig.apiKey}`;
   }
 
-  async listFiles(dirId) {
+  async listFiles(dirId, isShared) {
     const id = dirId || "root";
 
     const options = {
@@ -229,11 +305,14 @@ class GapiManager {
     const files = [];
     let pageToken;
     do {
-      window.gapi.client.setToken({ access_token: this.accessToken });
+      // Without a token the client sends only the API key.
+      window.gapi.client.setToken(
+        isShared ? null : { access_token: this.accessToken }
+      );
       const response = await window.gapi.client.drive.files.list(
         pageToken ? { ...options, pageToken } : options
       );
-      if (this.accessToken === null) {
+      if (!isShared && this.accessToken === null) {
         return; // signed out while the request was running
       }
       if (id !== this.currentDirId) {

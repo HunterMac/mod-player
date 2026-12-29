@@ -12,6 +12,7 @@ import NavigateNextIcon from "@mui/icons-material/NavigateNext";
 import FolderIcon from "@mui/icons-material/Folder";
 import GapiManager from "./GapiManager";
 import PlayControls from "./PlayControls";
+import SharedFolderForm from "./SharedFolderForm";
 import UserMenu from "./UserMenu";
 
 const gapiManager = GapiManager.getInstance();
@@ -51,6 +52,9 @@ function Main() {
   const [fileList, setFileList] = useState(null);
   const [moduleInfo, setModuleInfo] = useState({});
   const [signedIn, setSignedIn] = useState(() => gapiManager.hasValidToken());
+  const [sharedFolderId, setSharedFolderId] = useState(
+    gapiManager.sharedFolderId
+  );
   const [breadcrumbs] = useState([
     <Link
       underline="none"
@@ -73,7 +77,7 @@ function Main() {
   useEffect(() => {
     const onGoogleAuthChange = (event) => {
       setSignedIn(event.detail.signedIn);
-      if (!event.detail.signedIn) {
+      if (!event.detail.signedIn && gapiManager.sharedFolderId === null) {
         breadcrumbs.splice(1);
         setFileList(null);
       }
@@ -83,9 +87,21 @@ function Main() {
       window.removeEventListener("googleAuthChange", onGoogleAuthChange);
   }, [breadcrumbs]);
 
-  // Load the files when the login was restored after a page refresh.
   useEffect(() => {
-    if (gapiManager.hasValidToken()) {
+    const onSharedFolderChange = (event) => {
+      breadcrumbs.splice(1);
+      setFileList(null);
+      setSharedFolderId(event.detail.id);
+    };
+    window.addEventListener("sharedFolderChange", onSharedFolderChange);
+    return () =>
+      window.removeEventListener("sharedFolderChange", onSharedFolderChange);
+  }, [breadcrumbs]);
+
+  // Load the files when the address contains a shared folder or the login was
+  // restored after a page refresh.
+  useEffect(() => {
+    if (gapiManager.sharedFolderId !== null || gapiManager.hasValidToken()) {
       gapiManager.openDir("root");
     }
   }, []);
@@ -204,6 +220,12 @@ function Main() {
                 Google Drive Login
               </Button>
             )}
+            {signedIn && sharedFolderId !== null && (
+              <Button variant="contained" onClick={() => gapiManager.openMyDrive()}>
+                My Google Drive
+              </Button>
+            )}
+            <SharedFolderForm />
           </Grid>
         </Grid>
       </header>
