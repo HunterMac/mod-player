@@ -142,7 +142,14 @@ function Main() {
                   })
             }
           >
-            <ListItemText primary={(node.isDir ? "> " : "") + node.name} />
+            {/* The left margin hides the icon's empty side to align it with file names. */}
+            {node.isDir && (
+              <FolderIcon
+                fontSize="small"
+                sx={{ color: "grey.400", marginLeft: "-2px", marginRight: "6px" }}
+              />
+            )}
+            <ListItemText primary={node.name} />
           </ListItemButton>
         </ListItem>
       );
@@ -173,6 +180,8 @@ function Main() {
                 color: "white",
                 margin: "1vh",
                 fontSize: 22,
+                // The icon itself adds about 8px of empty space on each side.
+                "& .MuiBreadcrumbs-separator": { marginX: "1.5px" },
               }}
               separator={<NavigateNextIcon fontSize="medium" />}
               aria-label="breadcrumb"

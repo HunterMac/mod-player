@@ -137,10 +137,10 @@ test('uses the token to load a module', async () => {
 test('requests a new token when the old one has expired', async () => {
   clickLogin();
   await grantToken('t1');
-  await screen.findByText('> Mods');
+  await screen.findByRole('button', { name: 'Mods' });
   now += 3600 * 1000;
 
-  fireEvent.click(screen.getByText('> Mods'));
+  fireEvent.click(screen.getByRole('button', { name: 'Mods' }));
   expect(requestAccessToken).toHaveBeenCalledTimes(2);
   expect(list).toHaveBeenCalledTimes(1);
   await grantToken('t2');
@@ -167,7 +167,7 @@ test('user menu signs out and clears the Drive data', async () => {
   expect(screen.queryByRole('button', { name: 'user menu' })).toBeNull();
   clickLogin();
   await grantToken('t1');
-  fireEvent.click(await screen.findByText('> Mods'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Mods' }));
   await screen.findByText('inner.xm');
 
   await signOut();
@@ -212,12 +212,12 @@ test('ignores a module that finishes downloading after another was selected', as
 test('ignores a file list that arrives after another folder was opened', async () => {
   clickLogin();
   await grantToken('t1');
-  await screen.findByText('> Mods');
+  await screen.findByRole('button', { name: 'Mods' });
   const respond = {};
   list.mockImplementation(
     ({ q }) => new Promise((resolve) => (respond[q.split("'")[1]] = resolve))
   );
-  fireEvent.click(screen.getByText('> Mods'));
+  fireEvent.click(screen.getByRole('button', { name: 'Mods' }));
   await waitFor(() => expect(respond.dir1).toBeDefined());
   fireEvent.click(document.querySelector('nav [data-index="0"]'));
   await waitFor(() => expect(respond.root).toBeDefined());
@@ -232,11 +232,11 @@ test('shows a message for an empty folder', async () => {
   expect(screen.queryByText('No files')).toBeNull();
   clickLogin();
   await grantToken('t1');
-  await screen.findByText('> Mods');
+  await screen.findByRole('button', { name: 'Mods' });
   list.mockImplementation(async () => ({ result: { files: [] } }));
   // The second click happens before the folder has loaded.
-  fireEvent.click(screen.getByText('> Mods'));
-  fireEvent.click(screen.getByText('> Mods'));
+  fireEvent.click(screen.getByRole('button', { name: 'Mods' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Mods' }));
   expect(await screen.findByText('No files')).toBeInTheDocument();
   expect(screen.queryByText('song.xm')).toBeNull();
   expect(screen.getAllByText('Mods')).toHaveLength(1);
@@ -351,7 +351,7 @@ test('lists the files of all pages and leaves out trashed files', async () => {
   await screen.findByText('song.xm');
   // Folders come first, even when they are on the last page.
   expect(screen.getAllByRole('listitem').slice(-2).map((item) => item.textContent)).toEqual([
-    '> Mods',
+    'Mods',
     'song.xm',
   ]);
   expect(list).toHaveBeenCalledTimes(3);
@@ -363,10 +363,10 @@ test('lists the files of all pages and leaves out trashed files', async () => {
 test('stops loading pages after another folder was opened', async () => {
   clickLogin();
   await grantToken('t1');
-  await screen.findByText('> Mods');
+  await screen.findByRole('button', { name: 'Mods' });
   let respond;
   list.mockImplementationOnce(() => new Promise((resolve) => (respond = resolve)));
-  fireEvent.click(screen.getByText('> Mods'));
+  fireEvent.click(screen.getByRole('button', { name: 'Mods' }));
   await waitFor(() => expect(respond).toBeDefined());
   fireEvent.click(document.querySelector('nav [data-index="0"]'));
   await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
