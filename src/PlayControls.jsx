@@ -39,12 +39,23 @@ function PlayControls({ moduleInfo }) {
   useEffect(() => {
     if (moduleInfo && moduleInfo.url) {
       playerManager.player.stop();
-      const headers = gapi.getAuthHeaders();
-      playerManager.player.load(
-        moduleInfo.url,
-        afterLoad.bind(this, moduleInfo.fileName),
-        headers
-      );
+      let cancelled = false;
+      gapi
+        .getAuthHeaders()
+        .then((headers) => {
+          if (cancelled) {
+            return;
+          }
+          playerManager.player.load(
+            moduleInfo.url,
+            afterLoad.bind(this, moduleInfo.fileName),
+            headers
+          );
+        })
+        .catch((error) => console.error("Could not load module", error));
+      return () => {
+        cancelled = true;
+      };
     }
   }, [moduleInfo, afterLoad]);
 

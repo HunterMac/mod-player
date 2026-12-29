@@ -1,5 +1,5 @@
 import "./Main.css";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Grid from "@mui/material/Grid";
 import Button from "@mui/material/Button";
 import List from "@mui/material/List";
@@ -12,6 +12,7 @@ import NavigateNextIcon from "@mui/icons-material/NavigateNext";
 import FolderIcon from "@mui/icons-material/Folder";
 import GapiManager from "./GapiManager";
 import PlayControls from "./PlayControls";
+import UserMenu from "./UserMenu";
 
 const gapiManager = GapiManager.getInstance();
 const breadcrumbLinkStyle = {
@@ -23,7 +24,8 @@ const fileListStyle = {
   maxWidth: "40vw",
   position: "relative",
   overflow: "auto",
-  height: "94vh",
+  flex: "1 1 0",
+  minHeight: 0,
   padding: 0,
   marginLeft: "1vw",
   "& ul": { padding: 0 },
@@ -47,6 +49,7 @@ const fileListStyle = {
 function Main() {
   const [fileList, setFileList] = useState([]);
   const [moduleInfo, setModuleInfo] = useState({});
+  const [signedIn, setSignedIn] = useState(false);
   const [breadcrumbs] = useState([
     <Link
       underline="none"
@@ -65,6 +68,19 @@ function Main() {
   };
 
   window.addEventListener("googleFileListLoad", onGoogleFileListLoad);
+
+  useEffect(() => {
+    const onGoogleAuthChange = (event) => {
+      setSignedIn(event.detail.signedIn);
+      if (!event.detail.signedIn) {
+        breadcrumbs.splice(1);
+        setFileList([]);
+      }
+    };
+    window.addEventListener("googleAuthChange", onGoogleAuthChange);
+    return () =>
+      window.removeEventListener("googleAuthChange", onGoogleAuthChange);
+  }, [breadcrumbs]);
 
   const onBreadcrumbClick = (id, index) => {
     const event = new CustomEvent("listLoadDir", { detail: { id } });
@@ -114,8 +130,22 @@ function Main() {
   return (
     <div className="Main">
       <header className="App-header">
-        <Grid container spacing={2} sx={{ width: "100%" }}>
-          <Grid container spacing={0} size={{ xs: 12, md: 7 }} direction="column">
+        {signedIn && <UserMenu onSignOut={() => gapiManager.signOut()} />}
+        <Grid
+          container
+          spacing={2}
+          direction={{ xs: "column", md: "row" }}
+          wrap="nowrap"
+          sx={{ width: "100%", height: "100%" }}
+        >
+          <Grid
+            container
+            spacing={0}
+            size={{ xs: 12, md: 7 }}
+            direction="column"
+            wrap="nowrap"
+            sx={{ flexGrow: { xs: 1, md: 0 }, minHeight: 0 }}
+          >
             <Breadcrumbs
               sx={{
                 color: "white",
@@ -129,11 +159,20 @@ function Main() {
             </Breadcrumbs>
             <List sx={fileListStyle}>{renderList(fileList)}</List>
           </Grid>
-          <Grid container spacing={0} size={{ xs: 12, md: 4 }} direction="column">
+          <Grid
+            container
+            spacing={0}
+            size={{ xs: 12, md: 4 }}
+            direction="column"
+            wrap="nowrap"
+            sx={{ flexShrink: 0 }}
+          >
             <PlayControls moduleInfo={moduleInfo} />
-            <Button variant="contained" onClick={gapiManager.signIn}>
-              Google Drive Login
-            </Button>
+            {!signedIn && (
+              <Button variant="contained" onClick={() => gapiManager.signIn()}>
+                Google Drive Login
+              </Button>
+            )}
           </Grid>
         </Grid>
       </header>

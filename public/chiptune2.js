@@ -51,6 +51,13 @@ ChiptuneJsPlayer.prototype.onError = function (handler) {
   this.addHandler('onError', handler);
 }
 
+// copies a string returned by libopenmpt and frees the original
+function takeOpenmptString(ptr) {
+  var value = UTF8ToString(ptr);
+  libopenmpt._openmpt_free_string(ptr);
+  return value;
+}
+
 // metadata
 ChiptuneJsPlayer.prototype.duration = function() {
   return libopenmpt._openmpt_module_get_duration_seconds(this.currentPlayingNode.modulePtr);
@@ -88,12 +95,12 @@ ChiptuneJsPlayer.prototype.getTotalPatterns = function () {
 
 ChiptuneJsPlayer.prototype.metadata = function() {
   var data = {};
-  var keys = UTF8ToString(libopenmpt._openmpt_module_get_metadata_keys(this.currentPlayingNode.modulePtr)).split(';');
+  var keys = takeOpenmptString(libopenmpt._openmpt_module_get_metadata_keys(this.currentPlayingNode.modulePtr)).split(';');
   var keyNameBuffer = 0;
   for (var i = 0; i < keys.length; i++) {
     keyNameBuffer = libopenmpt._malloc(keys[i].length + 1);
     stringToUTF8(keys[i], keyNameBuffer, keys[i].length + 1);
-    data[keys[i]] = UTF8ToString(libopenmpt._openmpt_module_get_metadata(this.currentPlayingNode.modulePtr, keyNameBuffer));
+    data[keys[i]] = takeOpenmptString(libopenmpt._openmpt_module_get_metadata(this.currentPlayingNode.modulePtr, keyNameBuffer));
     libopenmpt._free(keyNameBuffer);
   }
   return data;
@@ -196,6 +203,7 @@ ChiptuneJsPlayer.prototype.createLibopenmptNode = function(buffer, config) {
   var ptrToFile = libopenmpt._malloc(byteArray.byteLength);
   HEAPU8.set(byteArray, ptrToFile);
   processNode.modulePtr = libopenmpt._openmpt_module_create_from_memory(ptrToFile, byteArray.byteLength, 0, 0, 0);
+  libopenmpt._free(ptrToFile); // libopenmpt keeps its own copy of the file
   processNode.paused = false;
   processNode.leftBufferPtr  = libopenmpt._malloc(4 * maxFramesPerChunk);
   processNode.rightBufferPtr = libopenmpt._malloc(4 * maxFramesPerChunk);
