@@ -124,7 +124,7 @@ ChiptuneJsPlayer.prototype.unlock = function() {
   this.touchLocked = false;
 }
 
-ChiptuneJsPlayer.prototype.load = function(input, callback, headers) {
+ChiptuneJsPlayer.prototype.load = function(input, callback, headers, errorCallback) {
 
   if (this.touchLocked) {
     this.unlock();
@@ -140,6 +140,12 @@ ChiptuneJsPlayer.prototype.load = function(input, callback, headers) {
     reader.readAsArrayBuffer(input);
   } else {
     var xhr = new XMLHttpRequest();
+    var onXhrError = function() {
+      player.fireEvent('onError', {type: 'onxhr'});
+      if (errorCallback) {
+        errorCallback();
+      }
+    };
     xhr.open('GET', input, true);
     if(typeof headers === 'object') {
       headers.forEach((header) => xhr.setRequestHeader(header.key, header.value));
@@ -149,24 +155,26 @@ ChiptuneJsPlayer.prototype.load = function(input, callback, headers) {
       if (xhr.status === 200) {
         return callback(xhr.response); // no error
       } else {
-        player.fireEvent('onError', {type: 'onxhr'});
+        onXhrError();
       }
     }.bind(this);
-    xhr.onerror = function() {
-      player.fireEvent('onError', {type: 'onxhr'});
-    };
-    xhr.onabort = function() {
-      player.fireEvent('onError', {type: 'onxhr'});
-    };
+    xhr.onerror = onXhrError;
+    xhr.onabort = onXhrError;
     xhr.send();
   }
 }
 
+// returns false if libopenmpt cannot read the file
 ChiptuneJsPlayer.prototype.play = function(buffer) {
   this.stop();
   var processNode = this.createLibopenmptNode(buffer, this.config);
   if (processNode == null) {
-    return;
+    return false;
+  }
+  if (processNode.modulePtr === 0) {
+    processNode.cleanup();
+    this.fireEvent('onError', {type: 'unsupported'});
+    return false;
   }
 
   // set config options on module
@@ -176,6 +184,7 @@ ChiptuneJsPlayer.prototype.play = function(buffer) {
 
   this.currentPlayingNode = processNode;
   processNode.connect(this.context.destination);
+  return true;
 }
 
 ChiptuneJsPlayer.prototype.stop = function() {
@@ -201,9 +210,12 @@ ChiptuneJsPlayer.prototype.createLibopenmptNode = function(buffer, config) {
   processNode.player = this;
   var byteArray = new Int8Array(buffer);
   var ptrToFile = libopenmpt._malloc(byteArray.byteLength);
-  HEAPU8.set(byteArray, ptrToFile);
-  processNode.modulePtr = libopenmpt._openmpt_module_create_from_memory(ptrToFile, byteArray.byteLength, 0, 0, 0);
-  libopenmpt._free(ptrToFile); // libopenmpt keeps its own copy of the file
+  processNode.modulePtr = 0;
+  if (ptrToFile !== 0) { // 0 means the file does not fit in memory
+    HEAPU8.set(byteArray, ptrToFile);
+    processNode.modulePtr = libopenmpt._openmpt_module_create_from_memory(ptrToFile, byteArray.byteLength, 0, 0, 0);
+    libopenmpt._free(ptrToFile); // libopenmpt keeps its own copy of the file
+  }
   processNode.paused = false;
   processNode.leftBufferPtr  = libopenmpt._malloc(4 * maxFramesPerChunk);
   processNode.rightBufferPtr = libopenmpt._malloc(4 * maxFramesPerChunk);
@@ -238,7 +250,7 @@ ChiptuneJsPlayer.prototype.createLibopenmptNode = function(buffer, config) {
     var outputL = e.outputBuffer.getChannelData(0);
     var outputR = e.outputBuffer.getChannelData(1);
     var framesToRender = outputL.length;
-    if (this.ModulePtr == 0) {
+    if (this.modulePtr == 0) {
       for (var i = 0; i < framesToRender; ++i) {
         outputL[i] = 0;
         outputR[i] = 0;

@@ -47,9 +47,10 @@ const fileListStyle = {
 };
 
 function Main() {
-  const [fileList, setFileList] = useState([]);
+  // null until a folder has been loaded
+  const [fileList, setFileList] = useState(null);
   const [moduleInfo, setModuleInfo] = useState({});
-  const [signedIn, setSignedIn] = useState(false);
+  const [signedIn, setSignedIn] = useState(() => gapiManager.hasValidToken());
   const [breadcrumbs] = useState([
     <Link
       underline="none"
@@ -74,13 +75,20 @@ function Main() {
       setSignedIn(event.detail.signedIn);
       if (!event.detail.signedIn) {
         breadcrumbs.splice(1);
-        setFileList([]);
+        setFileList(null);
       }
     };
     window.addEventListener("googleAuthChange", onGoogleAuthChange);
     return () =>
       window.removeEventListener("googleAuthChange", onGoogleAuthChange);
   }, [breadcrumbs]);
+
+  // Load the files when the login was restored after a page refresh.
+  useEffect(() => {
+    if (gapiManager.hasValidToken()) {
+      gapiManager.openDir("root");
+    }
+  }, []);
 
   const onBreadcrumbClick = (id, index) => {
     const event = new CustomEvent("listLoadDir", { detail: { id } });
@@ -91,22 +99,35 @@ function Main() {
   const onListDirClick = (id, name) => {
     const event = new CustomEvent("listLoadDir", { detail: { id } });
     const itemIndex = breadcrumbs.length + 1;
-    breadcrumbs.push(
-      <Link
-        key={id}
-        underline="none"
-        color="inherit"
-        sx={breadcrumbLinkStyle}
-        onClick={() => onBreadcrumbClick(id, itemIndex)}
-      >
-        {" "}
-        {name}{" "}
-      </Link>
-    );
+    // The folder can be clicked again while it is still loading.
+    if (breadcrumbs[breadcrumbs.length - 1].key !== id) {
+      breadcrumbs.push(
+        <Link
+          key={id}
+          underline="none"
+          color="inherit"
+          sx={breadcrumbLinkStyle}
+          onClick={() => onBreadcrumbClick(id, itemIndex)}
+        >
+          {" "}
+          {name}{" "}
+        </Link>
+      );
+    }
     window.dispatchEvent(event);
   };
 
   const renderList = (nodes) => {
+    if (nodes === null) {
+      return null;
+    }
+    if (nodes.length === 0) {
+      return (
+        <ListItem disablePadding dense>
+          <ListItemText primary="No files" sx={{ color: "grey.500" }} />
+        </ListItem>
+      );
+    }
     return nodes.map((node) => {
       return (
         <ListItem key={node.id} disablePadding dense>
@@ -117,6 +138,7 @@ function Main() {
                 : setModuleInfo({
                     url: gapiManager.getFileUrl(node.id),
                     fileName: node.name,
+                    mimeType: node.mimeType,
                   })
             }
           >

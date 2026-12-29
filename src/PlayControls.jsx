@@ -23,23 +23,64 @@ const TinyText = styled(Typography)({
 
 const mainIconColor = "#fff";
 
-function PlayControls({ moduleInfo }) {
-  const [name, setName] = useState("No module playing");
-  const [paused, setPaused] = useState(false);
-  const [currentPosition, setPosition] = useState(0);
-  const [duration, setDuration] = useState(100);
+const NO_MODULE_NAME = "No module playing";
+const NO_MODULE_DURATION = 100;
 
-  const afterLoad = useCallback((name, buffer) => {
-    playerManager.player.play(buffer);
-    setPaused(false);
-    setDuration(playerManager.player.duration());
-    setMetadata(name);
+// Google Docs, Sheets, shortcuts and similar have no content to download.
+const GOOGLE_TYPE = /^application\/vnd\.google-apps\./;
+
+// Only types that are certainly not audio. Drive reports many modules as
+// application/octet-stream, so an unknown type proves nothing.
+const NOT_AUDIO_TYPE =
+  /^(image|text|video|font)\/|^application\/(pdf|zip|json|rtf|msword|vnd\.(ms-|openxmlformats-|oasis\.|google-apps\.(?!shortcut|audio)))/;
+
+const unsupportedMessage = ({ fileName, mimeType }) =>
+  `File not supported: ${fileName}` +
+  (NOT_AUDIO_TYPE.test(mimeType) ? " (not an audio file)" : "");
+
+function PlayControls({ moduleInfo }) {
+  const [name, setName] = useState(NO_MODULE_NAME);
+  const [error, setError] = useState(null);
+  const [paused, setPaused] = useState(true);
+  const [currentPosition, setPosition] = useState(0);
+  const [duration, setDuration] = useState(NO_MODULE_DURATION);
+
+  const showError = useCallback((message) => {
+    setError(message);
+    setName(NO_MODULE_NAME);
+    setPaused(true);
+    setPosition(0);
+    setDuration(NO_MODULE_DURATION);
   }, []);
+
+  const afterLoad = useCallback(
+    (moduleInfo, buffer) => {
+      if (!playerManager.player.play(buffer)) {
+        showError(unsupportedMessage(moduleInfo));
+        return;
+      }
+      setPaused(false);
+      setDuration(playerManager.player.duration());
+      setMetadata(moduleInfo.fileName);
+    },
+    [showError]
+  );
 
   useEffect(() => {
     if (moduleInfo && moduleInfo.url) {
       playerManager.player.stop();
+      setError(null);
+      if (GOOGLE_TYPE.test(moduleInfo.mimeType)) {
+        showError(unsupportedMessage(moduleInfo));
+        return;
+      }
       let cancelled = false;
+      // Another module may have been selected during the download.
+      const onDownloadError = () => {
+        if (!cancelled) {
+          showError(`Could not download: ${moduleInfo.fileName}`);
+        }
+      };
       gapi
         .getAuthHeaders()
         .then((headers) => {
@@ -48,16 +89,24 @@ function PlayControls({ moduleInfo }) {
           }
           playerManager.player.load(
             moduleInfo.url,
-            afterLoad.bind(this, moduleInfo.fileName),
-            headers
+            (buffer) => {
+              if (!cancelled) {
+                afterLoad(moduleInfo, buffer);
+              }
+            },
+            headers,
+            onDownloadError
           );
         })
-        .catch((error) => console.error("Could not load module", error));
+        .catch((error) => {
+          console.error("Could not load module", error);
+          onDownloadError();
+        });
       return () => {
         cancelled = true;
       };
     }
-  }, [moduleInfo, afterLoad]);
+  }, [moduleInfo, afterLoad, showError]);
 
   useEffect(() => {
     setInterval(() => {
@@ -93,6 +142,9 @@ function PlayControls({ moduleInfo }) {
   };
 
   const onPlayToggle = () => {
+    if (!playerManager.player.currentPlayingNode) {
+      return;
+    }
     setPaused(!paused);
     playerManager.player.togglePause();
   };
@@ -100,13 +152,14 @@ function PlayControls({ moduleInfo }) {
   return (
     <div sx={{ marginTop: "260px" }}>
       <Typography
+        color={error ? "error.light" : undefined}
         sx={{
           fontSize: 30,
           marginTop: 2,
           marginBottom: 1,
         }}
       >
-        {name}
+        {error ?? name}
       </Typography>
       <Slider
         aria-label="time-indicator"

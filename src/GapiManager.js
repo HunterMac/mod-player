@@ -1,6 +1,9 @@
 // Renew the access token this long before it expires.
 const TOKEN_EXPIRY_MARGIN_MS = 60 * 1000;
 
+// Session storage survives a page refresh but not closing the tab.
+const TOKEN_STORAGE_KEY = "googleToken";
+
 function loadScript(src) {
   return new Promise((resolve, reject) => {
     const script = document.createElement("script");
@@ -22,6 +25,7 @@ class GapiManager {
     this.tokenClient = null;
     this.accessToken = null;
     this.tokenExpiresAt = 0;
+    this.restoreToken();
     this.pendingToken = null;
     this.currentDirId = "root";
     window.addEventListener("listLoadDir", this.onListLoadDir.bind(this));
@@ -50,7 +54,12 @@ class GapiManager {
     return this.ensureToken()
       .then(() => this.clientReady)
       .then(() => this.listFiles(id))
-      .catch((error) => console.error("Could not list Google Drive files", error));
+      .catch((error) => {
+        console.error("Could not list Google Drive files", error);
+        if (error?.status === 401) {
+          this.signOut(); // Google no longer accepts the token
+        }
+      });
   }
 
   loadGapi() {
@@ -87,8 +96,44 @@ class GapiManager {
     }
     this.accessToken = response.access_token;
     this.tokenExpiresAt = Date.now() + Number(response.expires_in) * 1000;
+    this.storeToken();
     this.settleToken(null);
     this.notifyAuthChange();
+  }
+
+  // Storage can be blocked by the browser. Login then lasts until a refresh.
+  storeToken() {
+    try {
+      if (this.accessToken === null) {
+        window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      } else {
+        window.sessionStorage.setItem(
+          TOKEN_STORAGE_KEY,
+          JSON.stringify({
+            accessToken: this.accessToken,
+            expiresAt: this.tokenExpiresAt,
+          })
+        );
+      }
+    } catch (error) {
+      console.error("Could not store the Google login", error);
+    }
+  }
+
+  restoreToken() {
+    try {
+      const stored = JSON.parse(window.sessionStorage.getItem(TOKEN_STORAGE_KEY));
+      if (stored) {
+        this.accessToken = stored.accessToken;
+        this.tokenExpiresAt = stored.expiresAt;
+      }
+    } catch (error) {
+      console.error("Could not restore the Google login", error);
+    }
+    if (!this.hasValidToken()) {
+      this.accessToken = null;
+      this.tokenExpiresAt = 0;
+    }
   }
 
   notifyAuthChange() {
@@ -151,6 +196,7 @@ class GapiManager {
   signOut() {
     this.accessToken = null;
     this.tokenExpiresAt = 0;
+    this.storeToken();
     this.currentDirId = "root";
     window.gapi?.client?.setToken(null);
     this.notifyAuthChange();
@@ -169,7 +215,7 @@ class GapiManager {
     return `https://www.googleapis.com/drive/v3/files/${id}?alt=media`;
   }
 
-  listFiles(dirId) {
+  async listFiles(dirId) {
     const id = dirId || "root";
 
     const options = {
@@ -177,39 +223,48 @@ class GapiManager {
       includeItemsFromAllDrives: false,
       spaces: "drive",
       fields: "nextPageToken, files(id, name, mimeType, parents)",
-      q: `'${id}' in parents`,
+      q: `'${id}' in parents and trashed = false`,
     };
 
-    window.gapi.client.setToken({ access_token: this.accessToken });
-    return window.gapi.client.drive.files.list(options).then((response) => {
+    const files = [];
+    let pageToken;
+    do {
+      window.gapi.client.setToken({ access_token: this.accessToken });
+      const response = await window.gapi.client.drive.files.list(
+        pageToken ? { ...options, pageToken } : options
+      );
       if (this.accessToken === null) {
         return; // signed out while the request was running
       }
-      const files = response.result.files;
-      if (files && files.length > 0) {
-        const dirMimeType = "application/vnd.google-apps.folder";
-        files.sort((a, b) => {
-          const isDirA = a.mimeType === dirMimeType ? 1 : 0;
-          const isDirB = b.mimeType === dirMimeType ? 1 : 0;
-          return isDirB - isDirA;
-        });
-
-        const items = [];
-        files.forEach((file) => {
-          let isDir = file.mimeType === dirMimeType;
-          items.push({
-            id: file.id,
-            name: file.name,
-            isDir,
-          });
-        });
-
-        const event = new CustomEvent("googleFileListLoad", {
-          detail: { items },
-        });
-        window.dispatchEvent(event);
+      if (id !== this.currentDirId) {
+        return; // another folder was opened while the request was running
       }
+      files.push(...(response.result.files || []));
+      pageToken = response.result.nextPageToken;
+    } while (pageToken);
+
+    const dirMimeType = "application/vnd.google-apps.folder";
+    files.sort((a, b) => {
+      const isDirA = a.mimeType === dirMimeType ? 1 : 0;
+      const isDirB = b.mimeType === dirMimeType ? 1 : 0;
+      return isDirB - isDirA;
     });
+
+    const items = [];
+    files.forEach((file) => {
+      let isDir = file.mimeType === dirMimeType;
+      items.push({
+        id: file.id,
+        name: file.name,
+        mimeType: file.mimeType,
+        isDir,
+      });
+    });
+
+    const event = new CustomEvent("googleFileListLoad", {
+      detail: { items },
+    });
+    window.dispatchEvent(event);
   }
 }
 
