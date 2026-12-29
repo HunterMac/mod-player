@@ -43,6 +43,12 @@ ChiptuneJsPlayer.prototype.addHandler = function (eventName, handler) {
   this.handlers.push({eventName: eventName, handler: handler});
 }
 
+ChiptuneJsPlayer.prototype.removeHandler = function (eventName, handler) {
+  this.handlers = this.handlers.filter(function (item) {
+    return item.eventName !== eventName || item.handler !== handler;
+  });
+}
+
 ChiptuneJsPlayer.prototype.onEnded = function (handler) {
   this.addHandler('onEnded', handler);
 }
@@ -82,7 +88,24 @@ ChiptuneJsPlayer.prototype.setCurrentTime = function(position) {
 }
 
 ChiptuneJsPlayer.prototype.getCurrentTime = function () {
-  return libopenmpt._openmpt_module_get_position_seconds(this.currentPlayingNode.modulePtr);
+  var modulePtr = this.currentPlayingNode.modulePtr;
+  var position = libopenmpt._openmpt_module_get_position_seconds(modulePtr);
+  var duration = this.duration();
+  if (position < duration) {
+    return position;
+  }
+  // libopenmpt keeps counting when a module repeats. A module can repeat from
+  // a later point than its start, for example to leave out the intro.
+  var subsong = Math.max(0, libopenmpt._openmpt_module_get_selected_subsong(modulePtr));
+  var loopStart = libopenmpt._openmpt_module_get_time_at_position(
+    modulePtr,
+    libopenmpt._openmpt_module_get_restart_order(modulePtr, subsong),
+    libopenmpt._openmpt_module_get_restart_row(modulePtr, subsong)
+  );
+  if (!(loopStart >= 0 && loopStart < duration)) {
+    return duration;
+  }
+  return loopStart + (position - duration) % (duration - loopStart);
 };
 
 ChiptuneJsPlayer.prototype.getTotalOrder = function () {
@@ -185,6 +208,14 @@ ChiptuneJsPlayer.prototype.play = function(buffer) {
   this.currentPlayingNode = processNode;
   processNode.connect(this.context.destination);
   return true;
+}
+
+// 0 plays a module once, -1 repeats it forever. Also applies to the current module.
+ChiptuneJsPlayer.prototype.setRepeatCount = function(repeatCount) {
+  this.config.repeatCount = repeatCount;
+  if (this.currentPlayingNode != null) {
+    libopenmpt._openmpt_module_set_repeat_count(this.currentPlayingNode.modulePtr, repeatCount);
+  }
 }
 
 ChiptuneJsPlayer.prototype.stop = function() {
@@ -293,6 +324,9 @@ ChiptuneJsPlayer.prototype.createLibopenmptNode = function(buffer, config) {
     if (ended) {
       this.disconnect();
       this.cleanup();
+      if (processNode.player.currentPlayingNode === this) {
+        processNode.player.currentPlayingNode = null;
+      }
       error ? processNode.player.fireEvent('onError', {type: 'openmpt'}) : processNode.player.fireEvent('onEnded');
     }
   }

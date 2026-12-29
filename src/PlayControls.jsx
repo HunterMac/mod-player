@@ -1,14 +1,19 @@
 import Slider from "@mui/material/Slider";
 import Box from "@mui/material/Box";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useEffectEvent, useRef } from "react";
 import GapiManager from "./GapiManager";
 import PlayerManager from "./PlayerManager";
+import PlayOnceIcon from "./PlayOnceIcon";
 
 import { styled } from "@mui/material/styles";
 import IconButton from "@mui/material/IconButton";
 import Typography from "@mui/material/Typography";
 import PlayCircleRoundedIcon from "@mui/icons-material/PlayCircleRounded";
+import AllInclusiveIcon from "@mui/icons-material/AllInclusive";
 import PauseCircleFilledRoundedIcon from "@mui/icons-material/PauseCircleFilledRounded";
+import ShuffleIcon from "@mui/icons-material/Shuffle";
+import SkipNextIcon from "@mui/icons-material/SkipNext";
+import TrendingFlatIcon from "@mui/icons-material/TrendingFlat";
 
 const playerManager = PlayerManager.getInstance();
 const gapi = GapiManager.getInstance();
@@ -22,6 +27,29 @@ const TinyText = styled(Typography)({
 });
 
 const mainIconColor = "#fff";
+
+// What happens when a song ends. The button switches to the "following" mode.
+const AFTER_SONG = {
+  next: { label: "Next", Icon: SkipNextIcon, following: "repeat" },
+  repeat: { label: "Repeat", Icon: AllInclusiveIcon, following: "stop" },
+  stop: { label: "Stop", Icon: PlayOnceIcon, following: "next" },
+};
+
+function ModeButton({ setting, label, Icon, ...props }) {
+  return (
+    <IconButton
+      aria-label={`${setting}: ${label}`}
+      title={`${setting}: ${label}`}
+      sx={{
+        color: mainIconColor,
+        "&.Mui-disabled": { color: "grey.700" },
+      }}
+      {...props}
+    >
+      <Icon fontSize="large" />
+    </IconButton>
+  );
+}
 
 const NO_MODULE_NAME = "No module playing";
 const NO_MODULE_DURATION = 100;
@@ -38,12 +66,16 @@ const unsupportedMessage = ({ fileName, mimeType }) =>
   `File not supported: ${fileName}` +
   (NOT_AUDIO_TYPE.test(mimeType) ? " (not an audio file)" : "");
 
-function PlayControls({ moduleInfo }) {
+function PlayControls({ moduleInfo, onPlayNext }) {
   const [name, setName] = useState(NO_MODULE_NAME);
   const [error, setError] = useState(null);
   const [paused, setPaused] = useState(true);
   const [currentPosition, setPosition] = useState(0);
   const [duration, setDuration] = useState(NO_MODULE_DURATION);
+  const [afterSong, setAfterSong] = useState("next");
+  const [isRandom, setIsRandom] = useState(false);
+  // The last loaded song, kept to play it again after it ended.
+  const loadedModule = useRef(null);
 
   const showError = useCallback((message) => {
     setError(message);
@@ -56,22 +88,57 @@ function PlayControls({ moduleInfo }) {
   const afterLoad = useCallback(
     (moduleInfo, buffer) => {
       if (!playerManager.player.play(buffer)) {
-        showError(unsupportedMessage(moduleInfo));
-        return;
+        return false;
       }
+      loadedModule.current = { moduleInfo, buffer };
       setPaused(false);
       setDuration(playerManager.player.duration());
       setMetadata(moduleInfo.fileName);
+      return true;
     },
-    [showError]
+    []
   );
+
+  const onUnsupported = useEffectEvent((moduleInfo) => {
+    showError(unsupportedMessage(moduleInfo));
+    // Skip the file, unless the user picked it.
+    if (moduleInfo.isAutomatic && afterSong === "next") {
+      onPlayNext(isRandom);
+    }
+  });
+
+  // Plays the last loaded song from memory, without a download.
+  const replay = () => {
+    const { moduleInfo, buffer } = loadedModule.current;
+    afterLoad(moduleInfo, buffer);
+  };
+
+  const onSongEnded = useEffectEvent(() => {
+    setPaused(true);
+    setPosition(0);
+    if (afterSong === "next") {
+      onPlayNext(isRandom);
+    } else if (afterSong === "repeat" && loadedModule.current) {
+      // The player repeats by itself, unless repeat was chosen during the
+      // fade-out of the song.
+      replay();
+    }
+  });
+
+  useEffect(() => {
+    const player = playerManager.player;
+    const handler = () => onSongEnded();
+    player?.onEnded(handler);
+    return () => player?.removeHandler("onEnded", handler);
+  }, []);
 
   useEffect(() => {
     if (moduleInfo && moduleInfo.url) {
       playerManager.player.stop();
+      loadedModule.current = null;
       setError(null);
       if (GOOGLE_TYPE.test(moduleInfo.mimeType)) {
-        showError(unsupportedMessage(moduleInfo));
+        onUnsupported(moduleInfo);
         return;
       }
       let cancelled = false;
@@ -90,8 +157,8 @@ function PlayControls({ moduleInfo }) {
           playerManager.player.load(
             moduleInfo.url,
             (buffer) => {
-              if (!cancelled) {
-                afterLoad(moduleInfo, buffer);
+              if (!cancelled && !afterLoad(moduleInfo, buffer)) {
+                onUnsupported(moduleInfo);
               }
             },
             headers,
@@ -133,7 +200,7 @@ function PlayControls({ moduleInfo }) {
   const formatTime = (timeInSeconds) => {
     const minutes = Math.floor(timeInSeconds / 60);
     const seconds = Math.floor(timeInSeconds % 60);
-    return minutes > 0 ? minutes + ":" + seconds : seconds;
+    return minutes + ":" + String(seconds).padStart(2, "0");
   };
 
   const onSliderClick = (value) => {
@@ -141,8 +208,18 @@ function PlayControls({ moduleInfo }) {
     playerManager.player.setCurrentTime(value);
   };
 
+  const onAfterSongToggle = () => {
+    const mode = AFTER_SONG[afterSong].following;
+    setAfterSong(mode);
+    playerManager.player.setRepeatCount(mode === "repeat" ? -1 : 0);
+  };
+
   const onPlayToggle = () => {
     if (!playerManager.player.currentPlayingNode) {
+      if (loadedModule.current) {
+        replay();
+        playerManager.player.setCurrentTime(currentPosition);
+      }
       return;
     }
     setPaused(!paused);
@@ -188,23 +265,48 @@ function PlayControls({ moduleInfo }) {
           mt: -1,
         }}
       ></Box>
-      <IconButton
-        aria-label={paused ? "play" : "pause"}
-        onClick={() => onPlayToggle(!paused)}
-        sx={{ position: "relative", top: "-20px" }}
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          position: "relative",
+          top: "-20px",
+        }}
       >
-        {paused ? (
-          <PlayCircleRoundedIcon
-            sx={{ fontSize: "5.5rem" }}
-            htmlColor={mainIconColor}
+        <IconButton
+          aria-label={paused ? "play" : "pause"}
+          onClick={() => onPlayToggle(!paused)}
+        >
+          {paused ? (
+            <PlayCircleRoundedIcon
+              sx={{ fontSize: "5.5rem" }}
+              htmlColor={mainIconColor}
+            />
+          ) : (
+            <PauseCircleFilledRoundedIcon
+              sx={{ fontSize: "5.5rem" }}
+              htmlColor={mainIconColor}
+            />
+          )}
+        </IconButton>
+        {/* Out of the flow, so the play button stays centered. */}
+        <Box sx={{ position: "absolute", right: 0, display: "flex" }}>
+          <ModeButton
+            setting="After song"
+            label={AFTER_SONG[afterSong].label}
+            Icon={AFTER_SONG[afterSong].Icon}
+            onClick={onAfterSongToggle}
           />
-        ) : (
-          <PauseCircleFilledRoundedIcon
-            sx={{ fontSize: "5.5rem" }}
-            htmlColor={mainIconColor}
+          <ModeButton
+            setting="Play order"
+            label={isRandom ? "Random" : "In order"}
+            Icon={isRandom ? ShuffleIcon : TrendingFlatIcon}
+            disabled={afterSong !== "next"}
+            onClick={() => setIsRandom(!isRandom)}
           />
-        )}
-      </IconButton>
+        </Box>
+      </Box>
     </div>
   );
 }

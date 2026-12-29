@@ -71,6 +71,43 @@ test('a late audio callback after stop is not an error', () => {
   expect(errors).toEqual([]);
 });
 
+test('reports the end of a module that does not repeat', () => {
+  player.config.repeatCount = 0;
+  const onEnded = vi.fn();
+  player.onEnded(onEnded);
+  player.play(read('rfchip001.xm'));
+  const node = player.currentPlayingNode;
+  player.setCurrentTime(player.duration() - 1);
+  for (let i = 0; i < 1000 && player.currentPlayingNode; i++) {
+    renderAudio(node);
+  }
+  expect(onEnded).toHaveBeenCalledTimes(1);
+  expect(player.currentPlayingNode).toBeNull();
+  player.removeHandler('onEnded', onEnded);
+  player.fireEvent('onEnded');
+  expect(onEnded).toHaveBeenCalledTimes(1);
+  expect(errors).toEqual([]);
+});
+
+test('repeats the current module after a change of the repeat count', () => {
+  player.config.repeatCount = 0;
+  const onEnded = vi.fn();
+  player.onEnded(onEnded);
+  player.play(read('rfchip001.xm'));
+  const node = player.currentPlayingNode;
+  player.setRepeatCount(-1);
+  player.setCurrentTime(player.duration() - 1);
+  // About 4 seconds of audio
+  for (let i = 0; i < 100; i++) {
+    renderAudio(node);
+  }
+  expect(onEnded).not.toHaveBeenCalled();
+  expect(player.currentPlayingNode).toBe(node);
+  // This module repeats from 14.4 seconds.
+  expect(player.getCurrentTime()).toBeGreaterThan(14.4);
+  expect(player.getCurrentTime()).toBeLessThan(20);
+});
+
 test('reports a failed download', () => {
   let request;
   vi.stubGlobal(

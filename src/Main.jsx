@@ -1,5 +1,5 @@
 import "./Main.css";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Grid from "@mui/material/Grid";
 import Button from "@mui/material/Button";
 import List from "@mui/material/List";
@@ -12,6 +12,7 @@ import NavigateNextIcon from "@mui/icons-material/NavigateNext";
 import FolderIcon from "@mui/icons-material/Folder";
 import GapiManager from "./GapiManager";
 import PlayControls from "./PlayControls";
+import { advanceQueue, createQueue } from "./playQueue";
 import SharedFolderForm from "./SharedFolderForm";
 import UserMenu from "./UserMenu";
 
@@ -51,6 +52,7 @@ function Main() {
   // null until a folder has been loaded
   const [fileList, setFileList] = useState(null);
   const [moduleInfo, setModuleInfo] = useState({});
+  const queue = useRef(null);
   const [signedIn, setSignedIn] = useState(() => gapiManager.hasValidToken());
   const [sharedFolderId, setSharedFolderId] = useState(
     gapiManager.sharedFolderId
@@ -133,6 +135,29 @@ function Main() {
     window.dispatchEvent(event);
   };
 
+  const playFile = (file, isAutomatic) =>
+    setModuleInfo({
+      url: gapiManager.getFileUrl(file.id),
+      fileName: file.name,
+      mimeType: file.mimeType,
+      isAutomatic,
+    });
+
+  const onFileClick = (file) => {
+    queue.current = createQueue(
+      fileList.filter((item) => !item.isDir),
+      file
+    );
+    playFile(file, false);
+  };
+
+  const onPlayNext = (isRandom) => {
+    const file = queue.current && advanceQueue(queue.current, isRandom);
+    if (file) {
+      playFile(file, true);
+    }
+  };
+
   const renderList = (nodes) => {
     if (nodes === null) {
       return null;
@@ -151,11 +176,7 @@ function Main() {
             onClick={() =>
               node.isDir
                 ? onListDirClick(node.id, node.name)
-                : setModuleInfo({
-                    url: gapiManager.getFileUrl(node.id),
-                    fileName: node.name,
-                    mimeType: node.mimeType,
-                  })
+                : onFileClick(node)
             }
           >
             {/* The left margin hides the icon's empty side to align it with file names. */}
@@ -214,7 +235,7 @@ function Main() {
             wrap="nowrap"
             sx={{ flexShrink: 0 }}
           >
-            <PlayControls moduleInfo={moduleInfo} />
+            <PlayControls moduleInfo={moduleInfo} onPlayNext={onPlayNext} />
             {!signedIn && (
               <Button variant="contained" onClick={() => gapiManager.signIn()}>
                 Google Drive Login

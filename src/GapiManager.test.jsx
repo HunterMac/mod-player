@@ -104,6 +104,8 @@ beforeEach(async () => {
     load = load;
     play = play;
     stop() {}
+    onEnded() {}
+    removeHandler() {}
     duration() {
       return 60;
     }
