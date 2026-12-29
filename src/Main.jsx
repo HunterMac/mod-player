@@ -114,8 +114,8 @@ function Main() {
   return (
     <div className="Main">
       <header className="App-header">
-        <Grid container spacing={2}>
-          <Grid container item xs={12} md={7} direction="column">
+        <Grid container spacing={2} sx={{ width: "100%" }}>
+          <Grid container spacing={0} size={{ xs: 12, md: 7 }} direction="column">
             <Breadcrumbs
               sx={{
                 color: "white",
@@ -129,7 +129,7 @@ function Main() {
             </Breadcrumbs>
             <List sx={fileListStyle}>{renderList(fileList)}</List>
           </Grid>
-          <Grid container item xs={12} md={4} direction="column">
+          <Grid container spacing={0} size={{ xs: 12, md: 4 }} direction="column">
             <PlayControls moduleInfo={moduleInfo} />
             <Button variant="contained" onClick={gapiManager.signIn}>
               Google Drive Login
